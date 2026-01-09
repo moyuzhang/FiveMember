@@ -602,6 +602,7 @@ class FengHuang(FictionalSite):
                 print(f'同步数据失败{Status}')
             except Exception as e:
                 print(f'同步账户信息失败{e}')
+                print(f'同步账户信息失败{response.text}')
         print(f'{self.getTopic()}读取账户信息{Member_Id}')
         return None
     def GetAccountList(self, memberIds: list, isAouto: bool = False):
