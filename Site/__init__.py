@@ -1,6 +1,7 @@
 from .base import (
     FictionalSite,
     MultiMeta,
+    SyncStatus,
     NotLoggedIn,
     Logging,
     LoginSucceeded,
@@ -19,6 +20,7 @@ from .manager import SiteManager
 __all__ = [
     'FictionalSite',
     'MultiMeta',
+    'SyncStatus',
     'NotLoggedIn',
     'Logging',
     'LoginSucceeded',

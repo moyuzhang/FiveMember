@@ -36,3 +36,4 @@ dmypy.json
 *.log
 config.ini
 captcha.jpg
+nul

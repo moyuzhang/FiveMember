@@ -1,0 +1,15 @@
+<svg width="256" height="256" viewBox="0 0 256 256" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <!-- Background circle -->
+  <circle cx="128" cy="128" r="120" fill="#5c6bc0"/>
+
+  <!-- Inner circle highlight -->
+  <circle cx="128" cy="128" r="100" fill="#7986cb" fill-opacity="0.3"/>
+
+  <!-- User/Account icon -->
+  <circle cx="128" cy="90" r="35" fill="white"/>
+  <path d="M68 185 C68 145, 95 125, 128 125 C161 125, 188 145, 188 185" fill="white"/>
+
+  <!-- Transfer arrows -->
+  <path d="M45 128 L75 128 M65 118 L75 128 L65 138" stroke="white" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M211 128 L181 128 M191 118 L181 128 L191 138" stroke="white" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

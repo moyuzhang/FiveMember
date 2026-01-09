@@ -1,7 +1,7 @@
 import json
 
-import TestData
-from Util import Util
+from data import TestData
+from utils import Util
 
 
 class Member:

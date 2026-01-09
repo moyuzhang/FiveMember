@@ -5,23 +5,39 @@ from concurrent.futures import ThreadPoolExecutor
 import requests
 from PyQt5.QtCore import QObject, pyqtSignal
 from requests.adapters import HTTPAdapter
-from common import AccountTreeItem
+from urllib3.util.retry import Retry
+from common import AccountTreeItem, SiteState, ThreadPoolConfig, NetworkConfig
+from utils.logger import get_logger
+from utils.http_client import ConnectionPoolConfig, RetryConfig
 
-# 状态常量
-NotLoggedIn = 0
-Logging = 1
-LoginSucceeded = 2
-Free = 3
-SynData = 4
-UpdateSelfAccount = 5
-Heartbeat = 6
-UpdateSelfAccountHoldMoney = 7
-GetAccountList = 8
-LoggingOut = 9
+# 日志器
+logger = get_logger('site')
+
+# 兼容旧代码的状态常量 (建议使用 SiteState 枚举)
+NotLoggedIn = SiteState.NOT_LOGGED_IN
+Logging = SiteState.LOGGING
+LoginSucceeded = SiteState.LOGIN_SUCCEEDED
+Free = SiteState.FREE
+SynData = SiteState.SYNC_DATA
+UpdateSelfAccount = SiteState.UPDATE_SELF_ACCOUNT
+Heartbeat = SiteState.HEARTBEAT
+UpdateSelfAccountHoldMoney = SiteState.UPDATE_HOLD_MONEY
+GetAccountList = SiteState.GET_ACCOUNT_LIST
+LoggingOut = SiteState.LOGGING_OUT
 
 
 class MultiMeta(type(QObject), type(ABC)):
     pass
+
+
+class SyncStatus:
+    """同步状态常量"""
+    PENDING = 'pending'      # 待处理
+    CREATING = 'creating'    # 创建中
+    UPDATING = 'updating'    # 更新中
+    SUCCESS = 'success'      # 成功
+    FAILED = 'failed'        # 失败
+    SKIPPED = 'skipped'      # 跳过
 
 
 class FictionalSite(QObject, ABC, metaclass=MultiMeta):
@@ -32,6 +48,19 @@ class FictionalSite(QObject, ABC, metaclass=MultiMeta):
     changedGetMonthReportData = pyqtSignal(dict)
     changedActiongMsg = pyqtSignal(str)
     changedCreateAccountId = pyqtSignal(str, str, str)
+
+    # 新增: 同步进度信号 (当前索引, 总数, 账户名, 状态, 消息)
+    syncProgress = pyqtSignal(int, int, str, str, str)
+    # 新增: 同步完成信号 (成功数, 失败数, 跳过数)
+    syncCompleted = pyqtSignal(int, int, int)
+    # 新增: 同步开始信号 (总数)
+    syncStarted = pyqtSignal(int)
+
+    # 递归获取账户信号
+    recursiveFetchStarted = pyqtSignal()  # 开始递归获取
+    recursiveFetchProgress = pyqtSignal(int, str, str)  # (当前数量, 账户名, member_id)
+    recursiveFetchAccountData = pyqtSignal(dict)  # 动态添加: 发送完整账户数据用于UI实时更新
+    recursiveFetchCompleted = pyqtSignal(int, list)  # (总数, 账户列表)
     requestHeader = {
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
         "Accept-Encoding": "gzip, deflate, br",
@@ -50,21 +79,40 @@ class FictionalSite(QObject, ABC, metaclass=MultiMeta):
             self.requestType = 'https://'
         self.getDomain()
         self.state = NotLoggedIn
+
+        # 优化的 Session 配置 - 连接池复用 + 自动重试
         self.Session = requests.session()
-        self.Session.mount('http://', HTTPAdapter(max_retries=3))
-        self.Session.mount('https://', HTTPAdapter(max_retries=3))
+        retry_strategy = Retry(
+            total=NetworkConfig.MAX_RETRIES,
+            backoff_factor=RetryConfig.BACKOFF_FACTOR,
+            status_forcelist=RetryConfig.RETRY_STATUS_CODES,
+            allowed_methods=["HEAD", "GET", "OPTIONS", "POST"],
+            raise_on_status=False
+        )
+        adapter = HTTPAdapter(
+            pool_connections=ConnectionPoolConfig.POOL_CONNECTIONS,
+            pool_maxsize=ConnectionPoolConfig.POOL_MAXSIZE,
+            pool_block=ConnectionPoolConfig.POOL_BLOCK,
+            max_retries=retry_strategy
+        )
+        self.Session.mount('http://', adapter)
+        self.Session.mount('https://', adapter)
         self.Session.headers = self.requestHeader
         self._LastMessage = ''
         self.Id = -1
-        self.loginExecutor = ThreadPoolExecutor(max_workers=1)
-        self.outLoginExecutor = ThreadPoolExecutor(max_workers=1)
-        self.GetAccountListExecutor = ThreadPoolExecutor(max_workers=5)
-        self.SynchronizeAccountsExecutor = ThreadPoolExecutor(max_workers=5)
-        self.GetMonthReportAutoExecutor = ThreadPoolExecutor(max_workers=5)
-        self.synchronizationParametersExecutor = ThreadPoolExecutor(max_workers=1)
-        self.upadatePasswordExecutor = ThreadPoolExecutor(max_workers=1)
+
+        # 线程池配置（保持兼容，后续可迁移到共享线程池）
+        self.loginExecutor = ThreadPoolExecutor(max_workers=ThreadPoolConfig.LOGIN_WORKERS)
+        self.outLoginExecutor = ThreadPoolExecutor(max_workers=ThreadPoolConfig.LOGIN_WORKERS)
+        self.GetAccountListExecutor = ThreadPoolExecutor(max_workers=ThreadPoolConfig.DEFAULT_WORKERS)
+        self.SynchronizeAccountsExecutor = ThreadPoolExecutor(max_workers=ThreadPoolConfig.SYNC_WORKERS)
+        self.GetMonthReportAutoExecutor = ThreadPoolExecutor(max_workers=ThreadPoolConfig.REPORT_WORKERS)
+        self.synchronizationParametersExecutor = ThreadPoolExecutor(max_workers=ThreadPoolConfig.LOGIN_WORKERS)
+        self.upadatePasswordExecutor = ThreadPoolExecutor(max_workers=ThreadPoolConfig.LOGIN_WORKERS)
         self.GetAccountListQueue = queue.Queue()
         self.lock = threading.Lock()
+
+        logger.debug(f"站点初始化: {self.getTopic()} (连接池: {ConnectionPoolConfig.POOL_MAXSIZE})")
 
     def getUrl(self):
         return self.url
@@ -168,14 +216,38 @@ class FictionalSite(QObject, ABC, metaclass=MultiMeta):
     def UpdatePassword(self, accountTreeItem: AccountTreeItem, password: str):
         pass
 
+    @abstractmethod
+    def GetAllAccountsRecursive(self):
+        """递归获取所有账户"""
+        pass
+
+    @abstractmethod
+    def StopRecursiveFetch(self):
+        """停止递归获取"""
+        pass
+
     def setState(self, state):
         if self.state != state:
+            old_state = self.state
             self.state = state
+            logger.debug(f"[{self.getTopic()}] 状态变更: {old_state} -> {state}")
             self.changedSiteData.emit(self)
 
     def setLastMessage(self, msg: str):
         self._LastMessage = '{0}:{1}'.format(self.getTopic(), msg)
+        logger.info(self._LastMessage)
         self.changedSiteData.emit(self)
 
     def getLastMessage(self):
         return self._LastMessage
+
+    def shutdown(self):
+        """关闭所有线程池"""
+        logger.info(f"[{self.getTopic()}] 关闭线程池...")
+        self.loginExecutor.shutdown(wait=False)
+        self.outLoginExecutor.shutdown(wait=False)
+        self.GetAccountListExecutor.shutdown(wait=False)
+        self.SynchronizeAccountsExecutor.shutdown(wait=False)
+        self.GetMonthReportAutoExecutor.shutdown(wait=False)
+        self.synchronizationParametersExecutor.shutdown(wait=False)
+        self.upadatePasswordExecutor.shutdown(wait=False)

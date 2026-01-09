@@ -7,9 +7,9 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import requests
 import time as time1
 
-from CaptchaSolver import CaptchaSolver
+from services import CaptchaSolver
 from common import AccountTreeItem
-from Util import Util
+from utils import Util
 from .base import (
     FictionalSite, NotLoggedIn, Logging, LoginSucceeded, Free, LoggingOut
 )
@@ -941,7 +941,7 @@ class FengHuang1(FictionalSite):
         if accountTreeItem:
             self.GetMonthReportAutoExecutor.submit(self._GetMonthReportAuto, accountTreeItem, selected_month)
 
-    def sss(self, accountTreeItem: AccountTreeItem, accountTreeItemData: dict):
+    def _syncParametersRecursive(self, accountTreeItem: AccountTreeItem, accountTreeItemData: dict):
         if accountTreeItem and accountTreeItemData:
             for child in accountTreeItem.childItems:
                 tempAccount = child.account[1:]
@@ -988,13 +988,13 @@ class FengHuang1(FictionalSite):
                     data['password'] = password
                     data['odds'] = odds
                     self.UpadateAccountData(child.member_id, {'data': json.dumps(data)})
-                self.sss(child, accountTreeItemData)
+                self._syncParametersRecursive(child, accountTreeItemData)
 
     def _synchronizationParameters(self, accountTreeItem: AccountTreeItem, targetAccountTreeItem: AccountTreeItem):
         if accountTreeItem and targetAccountTreeItem:
             accountTreeItemData = targetAccountTreeItem.gather_all_items()
             print(accountTreeItemData)
-            self.sss(accountTreeItem, accountTreeItemData)
+            self._syncParametersRecursive(accountTreeItem, accountTreeItemData)
             print('更新账户信息结束')
 
     def synchronizationParameters(self, accountTreeItem: AccountTreeItem, targetAccountTreeItem: AccountTreeItem):
