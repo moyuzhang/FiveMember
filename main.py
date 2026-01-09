@@ -14,16 +14,17 @@ from PyQt5.QtCore import QObject, QMutex, QMutexLocker, QModelIndex, QRegExp, Qt
 from datetime import datetime, timedelta
 
 from Model.Moldes import *
-from common import AccountTreeItem
+from common import AccountTreeItem, Member, MemberOdd
 from MainWindow import Ui_MainWindow
 import TestData
 from AddSiteDialog import Ui_Dialog
-from Site.Site import *
+from Site import *
 from CustomDialog import Ui_CustomDialog
 from CreateAccountDialog import Ui_CreateAccountDialog
 import copy
 from ConfigSingleton import ConfigSingleton
 from IPPool import IPFetcher, IPPool
+from Util import Util
 def load_stylesheet(stylesheet_file):
     try:
         script_dir = os.path.dirname(os.path.realpath(__file__))
@@ -575,6 +576,7 @@ class MainWindou(QMainWindow, Ui_MainWindow):
         self.lineEditTtPassword.setText(config.get_config('Tt', 'TtPassword'))
         self.checkBoxPause.setChecked(config.get_config('App', 'Pause') == 'True')
         self.checkBoxBalance.setChecked(config.get_config('App', 'Balance') == 'True')
+        
     def onBtnSaveSettingsClicked(self):
         print("保存设置")
         config = ConfigSingleton.getInstance()
@@ -666,7 +668,6 @@ class MainWindou(QMainWindow, Ui_MainWindow):
                 checkmember.triggered.connect(self.onTreeViewAction)
                 menu.addAction(checkmember)
                 menu.addSeparator()
-
 
                 for i in range(1, int(accountTreeItem.member_level)):
                     action = QAction(f'复制{TestData.level.get(i)}', menu)
@@ -985,13 +986,13 @@ class MainWindou(QMainWindow, Ui_MainWindow):
         if selected_indexes:
             fictionalSite: FictionalSite = selected_indexes[0].internalPointer()
             if fictionalSite:
-                if fictionalSite.state == Site.NotLoggedIn:
+                if fictionalSite.state == NotLoggedIn:
                     actionLogin = QAction("登录", menu)
                     actionLogin.setData(selected_indexes[0])
                     actionLogin.triggered.connect(self.onAction)
                     menu.addAction(actionLogin)
                     menu.addSeparator()
-                elif fictionalSite.state == Site.LoginSucceeded:
+                elif fictionalSite.state == LoginSucceeded:
                     synData = QAction('同步数据', menu)
                     synData.setData(selected_indexes[0])
                     synData.triggered.connect(self.onAction)
@@ -1028,7 +1029,7 @@ class MainWindou(QMainWindow, Ui_MainWindow):
         if action:
             if action.text() == '登录':
                 fictionalSite: FictionalSite = index.internalPointer()
-                if fictionalSite and fictionalSite.state == Site.NotLoggedIn:
+                if fictionalSite and fictionalSite.state == NotLoggedIn:
                     fictionalSite.login()
             elif action.text() == '添加':
                 addSiteDialog = AddSiteDialog(self)
@@ -1047,8 +1048,8 @@ class MainWindou(QMainWindow, Ui_MainWindow):
                 self.fictionalSiteModel.removeFictionalSite(index)
             elif action.text() == '重新登录':
                 fictionalSite: FictionalSite = index.internalPointer()
-                if fictionalSite and fictionalSite.state != Site.SynData:
-                    fictionalSite.setState(Site.NotLoggedIn)
+                if fictionalSite and fictionalSite.state != SynData:
+                    fictionalSite.setState(NotLoggedIn)
                     fictionalSite.login()
     def buildSite(self, account: str, password: str, url: str, siteType: str):
         site = SiteManager.Manager(account, password, url, siteType)

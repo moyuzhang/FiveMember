@@ -6,8 +6,7 @@ from PyQt5.QtCore import Qt, QAbstractItemModel, QModelIndex, QVariant, QMimeDat
 from PyQt5.QtGui import QDrag, QBrush, QColor
 
 import TestData
-from Site import Site
-from Site.Site import FictionalSite
+from Site import FictionalSite, NotLoggedIn, Logging, LoginSucceeded, Free, SynData, UpdateSelfAccount
 from common import AccountTreeItem
 
 class AccountTreeModel(QAbstractItemModel):
@@ -304,17 +303,17 @@ class AccountTableModel(QAbstractTableModel):
                if index.column() == 0:
                    return fictionalSite.getTopic()
                elif index.column() == 1:
-                   if fictionalSite.state == Site.NotLoggedIn:
+                   if fictionalSite.state == NotLoggedIn:
                        return '未登录'
-                   elif fictionalSite.state == Site.Logging:
+                   elif fictionalSite.state == Logging:
                        return '正在登录'
-                   elif fictionalSite.state == Site.LoginSucceeded:
+                   elif fictionalSite.state == LoginSucceeded:
                        return '已登录'
-                   elif fictionalSite.state == Site.Free:
+                   elif fictionalSite.state == Free:
                        return '空闲'
-                   elif fictionalSite.state == Site.SynData:
+                   elif fictionalSite.state == SynData:
                        return '同步数据'
-                   elif fictionalSite.state == Site.UpdateSelfAccount:
+                   elif fictionalSite.state == UpdateSelfAccount:
                        return '设置拦货数据'
                    else:
                        return ''
