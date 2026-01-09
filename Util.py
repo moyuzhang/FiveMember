@@ -145,16 +145,16 @@ class Util:
 
         if dict_no_type_id > 0 and dict_no_type_id < 7:
             if dict_no_type_id == 3:
-                return '1000', '300000'
-            return '1000', '300000'
+                return '1000', '90000'
+            return '1000', '90000'
         if dict_no_type_id > 6 and dict_no_type_id < 11:
-            return '100', '10000'
+            return '100', '2200'
         if dict_no_type_id == 11:
-            return '50', '7000'
+            return '50', '3000'
         if dict_no_type_id == 12:
-            return '2000', '200000'
+            return '2000', '8000'
         if dict_no_type_id == 13:
-            return '1000', '100000'
+            return '1000', '5000'
         if dict_no_type_id == 14:
             return '50', '3000'
         return one_bet_limit, one_item_limit
