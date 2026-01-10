@@ -13,7 +13,6 @@ from common import AccountTreeItem, Member, MemberLevel
 from common import get_event_bus, emit, AppEvents  # 事件总线
 from common import SiteStateMachine  # 站点状态机
 from utils import Util, get_logger, get_monitor, get_counter, measure
-from utils import CircuitBreaker, CircuitBreakerConfig, CircuitOpenError
 from utils import retry, RetryConfig, BackoffStrategy, RetryError  # 重试机制
 from .base import (
     FictionalSite, SyncStatus, NotLoggedIn, Logging, LoginSucceeded, Free, LoggingOut
@@ -30,14 +29,6 @@ logger = get_logger('site.fenghuang')
 monitor = get_monitor()
 counter = get_counter()
 
-# 熔断器配置
-_breaker_config = CircuitBreakerConfig(
-    failure_threshold=5,      # 5次失败后熔断
-    success_threshold=2,      # 2次成功后恢复
-    timeout=30.0,             # 30秒后尝试恢复
-    window_size=10,           # 滑动窗口大小
-    failure_rate_threshold=0.5  # 50%失败率触发熔断
-)
 
 
 class FengHuang(FictionalSite):
@@ -55,28 +46,9 @@ class FengHuang(FictionalSite):
         self.member_id = None
         self.member_level = None
         self.oddsItems = []  # 存储 odds 数据
-        # 熔断器 - 每个站点实例独立
-        self._circuit_breaker = CircuitBreaker(
-            name=f"site_{account}",
-            config=_breaker_config,
-            on_state_change=self._on_circuit_state_change
-        )
         # 站点状态机 - 管理登录状态流转
         self._state_machine = SiteStateMachine(f"site_{account}")
         self._setup_state_machine_callbacks()
-
-    def _on_circuit_state_change(self, old_state, new_state):
-        """熔断器状态变更回调"""
-        from utils import CircuitState
-        if new_state == CircuitState.OPEN:
-            self.setLastMessage(f"网络异常，暂停请求 {self._circuit_breaker.config.timeout}秒")
-            logger.warning(f"[{self.getTopic()}] 熔断器开启")
-        elif new_state == CircuitState.HALF_OPEN:
-            self.setLastMessage("正在尝试恢复连接...")
-            logger.info(f"[{self.getTopic()}] 熔断器半开，测试恢复")
-        elif new_state == CircuitState.CLOSED:
-            self.setLastMessage("连接已恢复")
-            logger.info(f"[{self.getTopic()}] 熔断器关闭，恢复正常")
 
     def _setup_state_machine_callbacks(self):
         """设置状态机回调"""
@@ -111,7 +83,7 @@ class FengHuang(FictionalSite):
 
     def get(self, url, timeout=(10.05, 10), max_retries=5, isSetSate=True, **kwargs):
         """
-        GET 请求，带指数退避重试和熔断器保护
+        GET 请求，带指数退避重试
 
         Args:
             url: 请求URL
@@ -119,12 +91,6 @@ class FengHuang(FictionalSite):
             max_retries: 最大重试次数
             isSetSate: 失败时是否设置状态为未登录
         """
-        # 检查熔断器状态
-        if not self._circuit_breaker.allow_request():
-            remaining = self._circuit_breaker.get_remaining_timeout()
-            logger.warning(f"[{self.getTopic()}] 熔断中，剩余 {remaining:.1f}秒")
-            return None
-
         start_time = time1.perf_counter()
         for attempt in range(max_retries):
             try:
@@ -133,7 +99,6 @@ class FengHuang(FictionalSite):
                 elapsed = time1.perf_counter() - start_time
                 monitor.record('http_get', elapsed)
                 counter.success('http_request')
-                self._circuit_breaker.record_success()  # 熔断器记录成功
                 return self.checkResponse(response)
             except requests.exceptions.RequestException as e:
                 # 判断是否可重试
@@ -156,7 +121,6 @@ class FengHuang(FictionalSite):
                     elapsed = time1.perf_counter() - start_time
                     monitor.record('http_get', elapsed, error=True)
                     counter.failure('http_request')
-                    self._circuit_breaker.record_failure()  # 熔断器记录失败
                     logger.error(f"[{self.getTopic()}] 请求最终失败: {e}")
                     break
 
@@ -169,7 +133,7 @@ class FengHuang(FictionalSite):
 
     def post(self, url, data=None, json=None, timeout=(30.05, 30), max_retries=3, **kwargs):
         """
-        POST 请求，带指数退避重试和熔断器保护
+        POST 请求，带指数退避重试
 
         Args:
             url: 请求URL
@@ -178,12 +142,6 @@ class FengHuang(FictionalSite):
             timeout: 超时配置 (connect, read)
             max_retries: 最大重试次数
         """
-        # 检查熔断器状态
-        if not self._circuit_breaker.allow_request():
-            remaining = self._circuit_breaker.get_remaining_timeout()
-            logger.warning(f"[{self.getTopic()}] 熔断中，剩余 {remaining:.1f}秒")
-            return None
-
         start_time = time1.perf_counter()
         for attempt in range(max_retries):
             try:
@@ -193,7 +151,6 @@ class FengHuang(FictionalSite):
                 elapsed = time1.perf_counter() - start_time
                 monitor.record('http_post', elapsed)
                 counter.success('http_post')
-                self._circuit_breaker.record_success()  # 熔断器记录成功
                 if response and response.status_code == 302:
                     pass
                 return response
@@ -217,7 +174,6 @@ class FengHuang(FictionalSite):
                     elapsed = time1.perf_counter() - start_time
                     monitor.record('http_post', elapsed, error=True)
                     counter.failure('http_post')
-                    self._circuit_breaker.record_failure()  # 熔断器记录失败
                     logger.error(f"[{self.getTopic()}] POST请求最终失败: {e}")
                     break
 
