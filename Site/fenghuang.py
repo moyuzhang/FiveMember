@@ -10,8 +10,6 @@ import time as time1
 
 from services import CaptchaSolver
 from common import AccountTreeItem, Member, MemberLevel
-from common import get_event_bus, emit, AppEvents  # 事件总线
-from common import SiteStateMachine  # 站点状态机
 from utils import Util, get_logger, get_monitor, get_counter, measure
 from utils import retry, RetryConfig, BackoffStrategy, RetryError  # 重试机制
 from .base import (
@@ -46,40 +44,6 @@ class FengHuang(FictionalSite):
         self.member_id = None
         self.member_level = None
         self.oddsItems = []  # 存储 odds 数据
-        # 站点状态机 - 管理登录状态流转
-        self._state_machine = SiteStateMachine(f"site_{account}")
-        self._setup_state_machine_callbacks()
-
-    def _setup_state_machine_callbacks(self):
-        """设置状态机回调"""
-        State = SiteStateMachine.State
-
-        @self._state_machine.on_enter(State.LOGGED_IN)
-        def on_logged_in():
-            logger.info(f"[{self.getTopic()}] 状态机: 进入已登录状态")
-
-        @self._state_machine.on_enter(State.SYNCING)
-        def on_syncing():
-            logger.info(f"[{self.getTopic()}] 状态机: 进入同步中状态")
-
-        @self._state_machine.on_enter(State.ERROR)
-        def on_error():
-            logger.warning(f"[{self.getTopic()}] 状态机: 进入错误状态")
-            emit(AppEvents.ERROR_OCCURRED, {
-                'site': self.getTopic(),
-                'state': 'error',
-                'message': self._LastMessage
-            })
-
-        @self._state_machine.on_change
-        def on_state_change(old_state, new_state):
-            logger.debug(f"[{self.getTopic()}] 状态机: {old_state.value} -> {new_state.value}")
-            # 发送状态变更事件
-            emit(AppEvents.SITE_STATE_CHANGED, {
-                'site': self.getTopic(),
-                'old_state': old_state.value,
-                'new_state': new_state.value
-            })
 
     def get(self, url, timeout=(10.05, 10), max_retries=5, isSetSate=True, **kwargs):
         """
@@ -347,15 +311,7 @@ class FengHuang(FictionalSite):
                 if self._memberDoLogin():
                     if self._sysNotice():
                         self.setState(LoginSucceeded)
-                        self._state_machine.trigger("login_success")  # 状态机: 登录成功
                         self.setLastMessage('登录成功')
-                        # 发送登录成功事件
-                        emit(AppEvents.SITE_LOGIN_SUCCESS, {
-                            'site': self.getTopic(),
-                            'account': self.account,
-                            'member_id': self.member_id,
-                            'member_level': self.member_level
-                        })
                         counter.success('login')
                         # 根据账户等级获取 odds 数据
                         self._fetchOddsData()
@@ -546,7 +502,6 @@ class FengHuang(FictionalSite):
     def _getCompanyUrl(self):
         try:
             self.setState(Logging)
-            self._state_machine.trigger("start_login")  # 状态机: 开始登录
             self.Session.cookies.clear()
             typeDomain = self._testUrl()
             if typeDomain == '':
@@ -565,13 +520,6 @@ class FengHuang(FictionalSite):
         with measure('login'):
             if self._getCompanyUrl() == False:
                 self.setState(NotLoggedIn)
-                self._state_machine.trigger("login_error")  # 状态机: 登录失败
-                # 发送登录失败事件
-                emit(AppEvents.SITE_LOGIN_FAILED, {
-                    'site': self.getTopic(),
-                    'account': self.account,
-                    'reason': self._LastMessage
-                })
                 counter.failure('login')
 
     def login(self):
@@ -1106,7 +1054,6 @@ class FengHuang(FictionalSite):
             return
 
         # Step 3: 发送开始信号
-        self._state_machine.trigger("start_sync")  # 状态机: 开始同步
         self.syncStarted.emit(total)
         self.changedActiongMsg.emit(f"{self.getTopic()} 开始同步 {total} 个账户")
         logger.info(f'[{self.getTopic()}] 待同步账户数: {total}')
@@ -1150,22 +1097,11 @@ class FengHuang(FictionalSite):
                 )
 
         # Step 5: 发送完成信号
-        self._state_machine.trigger("sync_complete")  # 状态机: 同步完成
         self.syncCompleted.emit(success_count, failed_count, skipped_count)
         self.changedActiongMsg.emit(
             f"{self.getTopic()} 同步完成! 成功:{success_count} 失败:{failed_count} 跳过:{skipped_count}"
         )
         logger.info(f'[{self.getTopic()}] 同步完成 - 成功:{success_count} 失败:{failed_count} 跳过:{skipped_count}')
-
-        # 发送同步完成事件
-        emit(AppEvents.SYNC_COMPLETED, {
-            'site': self.getTopic(),
-            'success': success_count,
-            'failed': failed_count,
-            'skipped': skipped_count,
-            'total': total,
-            'duration': time1.perf_counter() - _sync_start
-        })
 
         # 记录同步性能
         monitor.record('sync_accounts', time1.perf_counter() - _sync_start)
