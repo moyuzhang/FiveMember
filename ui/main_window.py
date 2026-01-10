@@ -155,12 +155,6 @@ class MainWindou(QMainWindow, Ui_MainWindow):
                     menu.addSeparator()
 
                 if int(accountTreeItem.member_level) > 1:
-                    actionRefreshAll = QAction("刷新全部", menu)
-                    actionRefreshAll.setData(index)
-                    actionRefreshAll.triggered.connect(self.onTreeViewAction)
-                    menu.addAction(actionRefreshAll)
-                    menu.addSeparator()
-
                     actionFetchAll = QAction("采集全部账户", menu)
                     actionFetchAll.setData(index)
                     actionFetchAll.triggered.connect(self.onTreeViewAction)
@@ -367,10 +361,6 @@ class MainWindou(QMainWindow, Ui_MainWindow):
                     if fictionalSite:
                         data = self.getConifgData()
                         fictionalSite.SynchronizeAccounts(accountTreeItem, data)
-        elif action.text() == "刷新全部":
-            accountTreeItem: AccountTreeItem = index.internalPointer()
-            if accountTreeItem and int(accountTreeItem.member_level) > 1:
-                self.synchronizeSubNodeData(accountTreeItem, isAuto=True)
         elif action.text() == "采集全部账户":
             accountTreeItem: AccountTreeItem = index.internalPointer()
             if accountTreeItem:

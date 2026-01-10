@@ -1495,6 +1495,7 @@ class FengHuang(FictionalSite):
                     # 发送完整账户数据用于UI动态添加
                     account_data = item.copy()
                     account_data['_domain'] = self.getDomain()
+                    account_data['parent_id'] = current_id  # 设置父账户ID
                     self.recursiveFetchAccountData.emit(account_data)
 
                     logger.debug(f'[{self.getTopic()}] [{count}] {account} (ID:{member_id})')
