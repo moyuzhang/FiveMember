@@ -236,37 +236,18 @@ class FengHuang(FictionalSite):
         return response
 
     def _testDomain(self, url):
+        """测试单个域名速度 - 使用直接请求，不带重试"""
         try:
-            #请求头
-            headers = {
-                'User-Agent': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/png,image/svg+xml,*/*;q=0.8',
-                'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.9',
-                'Accept-Encoding' : 'gzip, deflate, br, zstd',
-                'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8,zh-TW;q=0.7',
-                'Connection': 'keep-alive',
-                'Priority': 'u=0, i',
-                'Sec-Fetch-Dest': 'document',
-                'Sec-Fetch-Mode': 'navigate',
-                'Sec-Fetch-Site': 'none',
-                'Sec-Fetch-User': '?1',
-                'Upgrade-Insecure-Requests': '1'
-            }
-
             first_number = Util.get_first_digit(url)
             callback = f'callback{first_number}'
             tagUrl = f'{url}/Member/GetNetSpeed?jsonp={callback}&_={Util.getTimeMs()}'
-            response = self.get(tagUrl, timeout=3)  # verify=False
+            # 直接使用 requests，超时2秒，不重试
+            response = requests.get(tagUrl, timeout=2, verify=False)
             if response and response.status_code == 200:
                 match = re.search(r'callback\d*\((.*)\);', response.text)
                 if match:
-                    # 获取括号中的 JSON 字符串
-                    json_str = match.group(1)
-                    # 将 JSON 字符串解析为 Python 字典
-                    json_data = json.loads(json_str)
                     return {'url': url, 'elapsed': response.elapsed.total_seconds()}
-                else:
-                    raise ValueError("无法提取 JSON 数据")
-        except Exception as e:
+        except Exception:
             pass
         return None
 
@@ -318,8 +299,8 @@ class FengHuang(FictionalSite):
         with ThreadPoolExecutor(max_workers=len(urls)) as executor:
             futures = [executor.submit(worker, url) for url in urls]
 
-            # 等待找到结果或超时（15秒）
-            found_event.wait(timeout=15)
+            # 等待找到结果或超时（5秒）
+            found_event.wait(timeout=5)
 
         elapsed = time1.time() - start_time
         logger.debug(f"线路测试用时: {elapsed:.2f}秒")
