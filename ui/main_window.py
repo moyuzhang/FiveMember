@@ -559,7 +559,10 @@ class MainWindou(QMainWindow, Ui_MainWindow):
             site.changedAccountData.connect(self.onSiteAccount)
             site.changedCreateAccountId.connect(self.onChangeAccountId)
             site.changedActiongMsg.connect(self.onSiteActiongMsg)
-            site.recursiveFetchAccountData.connect(self.onRecursiveFetchAccountData)
+            site.recursiveFetchAccountData.connect(self.onRecursiveFetchAccountData, Qt.QueuedConnection)
+            site.recursiveFetchProgress.connect(self.onRecursiveFetchProgress, Qt.QueuedConnection)
+            site.recursiveFetchStarted.connect(self.onRecursiveFetchStarted, Qt.QueuedConnection)
+            site.recursiveFetchCompleted.connect(self.onRecursiveFetchCompleted, Qt.QueuedConnection)
             self.fictionalSiteModel.addFictionalSite(site)
 
     def onfictionalSite(self, fictionalSite: FictionalSite):
@@ -804,6 +807,28 @@ class MainWindou(QMainWindow, Ui_MainWindow):
             child_item.domain = item.get("_domain", site.getDomain())
             child_item.isNewlyAdded = False
             self.model1.addAccountItem1(child_item)
+
+    def onRecursiveFetchStarted(self, topic: str):
+        """递归获取开始"""
+        self.statusbar.showMessage(f'{topic} 开始采集账户...')
+        self.statusbar.setStyleSheet("background-color: #FFE4B5;")
+
+    def onRecursiveFetchProgress(self, topic: str, count: int, elapsed: float, account: str):
+        """递归获取进度更新"""
+        # 格式化耗时为 mm:ss
+        minutes = int(elapsed // 60)
+        seconds = int(elapsed % 60)
+        time_str = f'{minutes:02d}:{seconds:02d}'
+        # 计算速率
+        rate = count / elapsed if elapsed > 0 else 0
+        self.statusbar.showMessage(f'{topic} 已采集 {count} | 用时 {time_str} | {rate:.1f}个/秒 | {account}')
+
+    def onRecursiveFetchCompleted(self, topic: str, total: int, account_list: list):
+        """递归获取完成"""
+        self.statusbar.setStyleSheet("")  # 恢复默认颜色
+        self.statusbar.showMessage(f'{topic} 采集完成! 共 {total} 个账户')
+        # 弹窗提示
+        QMessageBox.information(self, '采集完成', f'{topic}\n共采集 {total} 个账户')
 
     def closeEvent(self, event):
         """退出时确认提示"""

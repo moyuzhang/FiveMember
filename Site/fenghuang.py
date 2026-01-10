@@ -38,7 +38,9 @@ class FengHuang(FictionalSite):
         # 递归获取相关
         self._stop_recursive_fetch = False
         self._all_accounts = {}  # member_id -> account_info
+        self._pending_count = 0  # 待处理数量
         self.RecursiveFetchExecutor = ThreadPoolExecutor(max_workers=1)
+        self._fetch_lock = threading.Lock()  # 用于多线程获取时的锁
         # 登录账户信息
         self.member_id = None
         self.member_level = None
@@ -1323,8 +1325,7 @@ class FengHuang(FictionalSite):
     # ==================== 递归获取所有账户 ====================
 
     def _GetAccountListSync(self, member_id: str = '') -> list:
-        """同步获取账户列表"""
-        self.changedActiongMsg.emit(f'{self.getTopic()}读取账户信息 {member_id}')
+        """同步获取账户列表（不发送状态消息，由调用方处理）"""
         Data = self._RetriveAccount(member_id)
         if not Data:
             return []
@@ -1341,12 +1342,62 @@ class FengHuang(FictionalSite):
             logger.error(f'[{self.getTopic()}] _GetAccountListSync 失败: {e}')
         return []
 
+    def _fetch_single_parent(self, parent_id: str, visited: set) -> list:
+        """获取单个父账户下的子账户，返回需要继续获取的 member_id 列表"""
+        if self._stop_recursive_fetch:
+            return []
+
+        accounts = self._GetAccountListSync(parent_id)
+        new_ids = []
+
+        for item in accounts:
+            if self._stop_recursive_fetch:
+                break
+
+            member_id = item.get('member_id')
+            account = item.get('account')
+
+            if not member_id:
+                continue
+
+            with self._fetch_lock:
+                if member_id in self._all_accounts:
+                    continue
+                # 保存账户信息
+                self._all_accounts[member_id] = item
+                count = len(self._all_accounts)
+
+                # 发送完整账户数据用于UI动态添加
+                account_data = item.copy()
+                account_data['_domain'] = self.getDomain()
+                account_data['parent_id'] = parent_id
+
+            # 在锁外发送信号（捕获异常防止对象被删除时崩溃）
+            topic = self.getTopic()
+            try:
+                self.recursiveFetchAccountData.emit(account_data)
+                # 每个账户都发送进度信号（topic, 已采集, 已用时间, 账户名）
+                elapsed = time1.perf_counter() - self._fetch_start_time
+                self.recursiveFetchProgress.emit(topic, count, elapsed, account)
+            except RuntimeError:
+                # 对象已被删除，停止获取
+                self._stop_recursive_fetch = True
+                return new_ids
+
+            logger.debug(f'[{self.getTopic()}] [{count}] {account} (ID:{member_id})')
+
+            # 记录需要继续获取的ID
+            with self._fetch_lock:
+                if member_id not in visited:
+                    visited.add(member_id)
+                    new_ids.append(member_id)
+
+        return new_ids
+
     def _RecursiveFetchAccounts(self):
         """
-        递归获取所有账户的内部实现
-        使用广度优先遍历，优化：
-        1. 使用 deque 替代 list，pop(0) 从 O(n) 优化到 O(1)
-        2. 批量发送信号，减少 UI 更新频率
+        递归获取所有账户（多线程版本）
+        使用广度优先遍历 + 多线程并行获取同一层级
         """
         _fetch_start = time1.perf_counter()
         if self.state in [NotLoggedIn, Logging, LoggingOut]:
@@ -1356,87 +1407,74 @@ class FengHuang(FictionalSite):
         # 重置状态
         self._stop_recursive_fetch = False
         self._all_accounts = {}
-        visited = set()  # 已访问的 member_id，防止重复处理
-        pending_ids = deque([''])  # 使用 deque，popleft() 是 O(1)
+        self._fetch_start_time = time1.perf_counter()  # 记录开始时间
+        visited = set()
 
         # 发送开始信号
-        self.recursiveFetchStarted.emit()
-        self.changedActiongMsg.emit(f'{self.getTopic()} 开始递归获取所有账户...')
-        logger.info(f'[{self.getTopic()}] 开始递归获取所有账户')
+        topic = self.getTopic()
+        self.recursiveFetchStarted.emit(topic)
+        self.changedActiongMsg.emit(f'{topic} 开始采集账户...')
+        logger.info(f'[{topic}] 开始递归获取所有账户(多线程)')
 
-        # 批量信号缓存
-        last_signal_count = 0
+        # 使用4个线程并行获取
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            # 首先获取根账户
+            current_level = ['']
 
-        while pending_ids and not self._stop_recursive_fetch:
-            current_id = pending_ids.popleft()  # O(1) 操作
+            while current_level and not self._stop_recursive_fetch:
+                # 并行获取当前层级的所有子账户
+                futures = []
+                for parent_id in current_level:
+                    future = executor.submit(self._fetch_single_parent, parent_id, visited)
+                    futures.append(future)
 
-            # 获取当前层级的账户
-            accounts = self._GetAccountListSync(current_id)
-
-            for item in accounts:
-                member_id = item.get('member_id')
-                account = item.get('account')
-
-                if member_id and member_id not in self._all_accounts:
-                    # 保存账户信息
-                    self._all_accounts[member_id] = item
-                    count = len(self._all_accounts)
-
-                    # 批量发送进度信号（每 SIGNAL_BATCH_SIZE 个发送一次）
-                    if count - last_signal_count >= SIGNAL_BATCH_SIZE:
-                        self.recursiveFetchProgress.emit(count, account, str(member_id))
-                        last_signal_count = count
-
-                    # 发送完整账户数据用于UI动态添加
-                    account_data = item.copy()
-                    account_data['_domain'] = self.getDomain()
-                    account_data['parent_id'] = current_id  # 设置父账户ID
-                    self.recursiveFetchAccountData.emit(account_data)
-
-                    logger.debug(f'[{self.getTopic()}] [{count}] {account} (ID:{member_id})')
-
-                    # 将此账户加入待获取队列（仅当未访问过时）
-                    if member_id not in visited:
-                        visited.add(member_id)
-                        pending_ids.append(member_id)
-
-                    # 检查是否需要停止
+                # 收集下一层级需要获取的ID（设置超时60秒）
+                next_level = []
+                for future in as_completed(futures, timeout=60):
                     if self._stop_recursive_fetch:
                         break
+                    try:
+                        new_ids = future.result(timeout=30)
+                        next_level.extend(new_ids)
+                    except Exception as e:
+                        logger.error(f'[{self.getTopic()}] 获取子账户失败: {e}')
 
-            # 批量更新状态消息（每处理完一个父账户更新一次）
-            total_count = len(self._all_accounts)
-            if total_count - last_signal_count >= SIGNAL_BATCH_SIZE or len(pending_ids) == 0:
-                self.changedActiongMsg.emit(
-                    f'{self.getTopic()} 已获取 {total_count} 个账户, 待处理 {len(pending_ids)} 个'
-                )
+                # 日志：当前层级处理完成
+                logger.info(f'[{self.getTopic()}] 当前层处理完成，下一层: {len(next_level)} 个')
 
-        # 发送最终进度信号（确保最后的账户也被通知）
-        if len(self._all_accounts) > last_signal_count:
-            last_account = list(self._all_accounts.values())[-1] if self._all_accounts else {}
-            self.recursiveFetchProgress.emit(
-                len(self._all_accounts),
-                last_account.get('account', ''),
-                str(last_account.get('member_id', ''))
-            )
+                # 进入下一层级
+                current_level = next_level
 
-        # 获取完成
+        # 发送最终进度信号（保存topic以便在对象删除后仍可使用）
         total = len(self._all_accounts)
         account_list = list(self._all_accounts.values())
 
         if self._stop_recursive_fetch:
-            self.changedActiongMsg.emit(f'{self.getTopic()} 递归获取已停止，共获取 {total} 个账户')
-            logger.info(f'[{self.getTopic()}] 递归获取已停止，共获取 {total} 个账户')
+            logger.info(f'[{topic}] 递归获取已停止，共获取 {total} 个账户')
         else:
-            self.changedActiongMsg.emit(f'{self.getTopic()} 递归获取完成，共 {total} 个账户')
-            logger.info(f'[{self.getTopic()}] 递归获取完成，共 {total} 个账户')
+            logger.info(f'[{topic}] 递归获取完成，共 {total} 个账户')
 
-        # 发送完成信号
-        self.recursiveFetchCompleted.emit(total, account_list)
+        try:
+            if total > 0:
+                last_account = account_list[-1]
+                elapsed = time1.perf_counter() - self._fetch_start_time
+                self.recursiveFetchProgress.emit(topic, total, elapsed, last_account.get('account', ''))
 
-        # 记录递归获取性能
-        monitor.record('recursive_fetch', time1.perf_counter() - _fetch_start)
-        logger.info(f'[{self.getTopic()}] 递归获取耗时: {time1.perf_counter() - _fetch_start:.2f}秒')
+            if self._stop_recursive_fetch:
+                self.changedActiongMsg.emit(f'{topic} 递归获取已停止，共获取 {total} 个账户')
+            else:
+                self.changedActiongMsg.emit(f'{topic} 递归获取完成，共 {total} 个账户')
+
+            # 发送完成信号（包含topic，避免依赖self.sender()）
+            self.recursiveFetchCompleted.emit(topic, total, account_list)
+        except RuntimeError:
+            # 对象已被删除，忽略
+            logger.warning(f'[{topic}] 对象已被删除，无法发送完成信号')
+
+        # 记录性能
+        elapsed = time1.perf_counter() - _fetch_start
+        monitor.record('recursive_fetch', elapsed)
+        logger.info(f'[{topic}] 递归获取耗时: {elapsed:.2f}秒')
 
     def GetAllAccountsRecursive(self):
         """

@@ -57,10 +57,10 @@ class FictionalSite(QObject, ABC, metaclass=MultiMeta):
     syncStarted = pyqtSignal(int)
 
     # 递归获取账户信号
-    recursiveFetchStarted = pyqtSignal()  # 开始递归获取
-    recursiveFetchProgress = pyqtSignal(int, str, str)  # (当前数量, 账户名, member_id)
+    recursiveFetchStarted = pyqtSignal(str)  # (topic) 开始递归获取
+    recursiveFetchProgress = pyqtSignal(str, int, float, str)  # (topic, 已采集数量, 已用时间秒, 账户名)
     recursiveFetchAccountData = pyqtSignal(dict)  # 动态添加: 发送完整账户数据用于UI实时更新
-    recursiveFetchCompleted = pyqtSignal(int, list)  # (总数, 账户列表)
+    recursiveFetchCompleted = pyqtSignal(str, int, list)  # (topic, 总数, 账户列表)
     requestHeader = {
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
         "Accept-Encoding": "gzip, deflate, br",
