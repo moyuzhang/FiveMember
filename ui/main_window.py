@@ -740,7 +740,7 @@ class MainWindou(QMainWindow, Ui_MainWindow):
                 memberOdd.return_water_diff4 = item.get('return_water_diff4')
                 root.Odds.append(memberOdd)
 
-            existAccountTreeItem: AccountTreeItem = self.model1.findItemById1(root.member_id, root.domain)
+            existAccountTreeItem: AccountTreeItem = self.model1.findItemById(root.member_id, root.domain)
             if existAccountTreeItem is None:
                 self.model1.addAccountItem1(root)
             else:
