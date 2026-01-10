@@ -804,3 +804,17 @@ class MainWindou(QMainWindow, Ui_MainWindow):
             child_item.domain = item.get("_domain", site.getDomain())
             child_item.isNewlyAdded = False
             self.model1.addAccountItem1(child_item)
+
+    def closeEvent(self, event):
+        """退出时确认提示"""
+        reply = QMessageBox.question(
+            self,
+            '确认退出',
+            '确定要退出程序吗？',
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No
+        )
+        if reply == QMessageBox.Yes:
+            event.accept()
+        else:
+            event.ignore()
