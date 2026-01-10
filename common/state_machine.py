@@ -194,33 +194,52 @@ class StateMachine(Generic[S]):
             elif len(t) >= 4:
                 self.add_transition(t[0], t[1], t[2], t[3] if len(t) > 3 else None)
 
-    def on_enter(self, state: S, callback: Callable):
+    def on_enter(self, state: S, callback: Callable = None):
         """
-        添加进入状态回调
+        添加进入状态回调，支持装饰器模式
 
         Args:
             state: 目标状态
-            callback: 回调函数
-        """
-        with self._lock:
-            if state not in self._on_enter:
-                self._on_enter[state] = []
-            self._on_enter[state].append(callback)
-        return callback
+            callback: 回调函数（可选，用于装饰器模式）
 
-    def on_exit(self, state: S, callback: Callable):
+        Usage:
+            # 直接调用
+            sm.on_enter(State.A, my_callback)
+
+            # 装饰器模式
+            @sm.on_enter(State.A)
+            def my_callback():
+                pass
         """
-        添加退出状态回调
+        def decorator(func: Callable):
+            with self._lock:
+                if state not in self._on_enter:
+                    self._on_enter[state] = []
+                self._on_enter[state].append(func)
+            return func
+
+        if callback is not None:
+            return decorator(callback)
+        return decorator
+
+    def on_exit(self, state: S, callback: Callable = None):
+        """
+        添加退出状态回调，支持装饰器模式
 
         Args:
             state: 源状态
-            callback: 回调函数
+            callback: 回调函数（可选，用于装饰器模式）
         """
-        with self._lock:
-            if state not in self._on_exit:
-                self._on_exit[state] = []
-            self._on_exit[state].append(callback)
-        return callback
+        def decorator(func: Callable):
+            with self._lock:
+                if state not in self._on_exit:
+                    self._on_exit[state] = []
+                self._on_exit[state].append(func)
+            return func
+
+        if callback is not None:
+            return decorator(callback)
+        return decorator
 
     def on_change(self, callback: Callable[[S, S], None]):
         """
