@@ -11,7 +11,6 @@ import time as time1
 from services import CaptchaSolver
 from common import AccountTreeItem, Member, MemberLevel
 from utils import Util, get_logger, get_monitor, get_counter, measure
-from utils import retry, RetryConfig, BackoffStrategy, RetryError  # 重试机制
 from .base import (
     FictionalSite, SyncStatus, NotLoggedIn, Logging, LoginSucceeded, Free, LoggingOut
 )
@@ -533,42 +532,23 @@ class FengHuang(FictionalSite):
         pass
 
     def _RetriveAccount(self, Member_Id: str = ''):
-        """
-        获取账户详情 - 使用重试机制
-        """
+        """获取账户详情"""
         if Member_Id == '':
             return {'Member': [], 'Odds': [], 'Company': []}
 
-        # 配置重试策略
-        retry_config = RetryConfig(
-            max_attempts=5,
-            base_delay=1.0,
-            backoff=BackoffStrategy.EXPONENTIAL,
-            max_delay=30.0,
-            retryable_exceptions=(requests.exceptions.RequestException, json.JSONDecodeError)
-        )
-
-        @retry(config=retry_config)
-        def _fetch():
+        for i in range(3):
             url = '{0}/{1}/Account/RetriveAccount?Member_Id={2}&m=memberadmin&_={3}'.format(
                 self.url, self.sessionId, Member_Id, Util.getTimeMs())
             response = self.get(url, allow_redirects=False)
-            if response is None:
-                raise requests.exceptions.RequestException("请求失败")
-            data = response.json()
-            if data.get('Status') != 1:
-                logger.warning(f'[{self.getTopic()}] _RetriveAccount 状态码: {data.get("Status")}')
-                raise RetryError(f"状态码错误: {data.get('Status')}")
-            return data['Data']
-
-        try:
-            return _fetch()
-        except RetryError as e:
-            logger.error(f'[{self.getTopic()}] _RetriveAccount {Member_Id} 重试失败: {e}')
-            return None
-        except Exception as e:
-            logger.error(f'[{self.getTopic()}] _RetriveAccount {Member_Id} 异常: {e}')
-            return None
+            try:
+                if response:
+                    data = response.json()
+                    if data.get('Status') == 1:
+                        return data['Data']
+                    logger.warning(f'[{self.getTopic()}] _RetriveAccount 状态码: {data.get("Status")}')
+            except Exception as e:
+                logger.error(f'[{self.getTopic()}] _RetriveAccount 异常: {e}')
+        return None
 
     def _GetAccountList(self, m: str = 'memberadmin', Member_Id: str = '', isAouto: bool = False):
         self.changedActiongMsg.emit(f'{self.getTopic()}读取账户信息{Member_Id}')
@@ -1343,44 +1323,23 @@ class FengHuang(FictionalSite):
     # ==================== 递归获取所有账户 ====================
 
     def _GetAccountListSync(self, member_id: str = '') -> list:
-        """
-        同步获取账户列表（内部方法）- 使用重试机制
-        返回账户列表，不发送信号
-        """
+        """同步获取账户列表"""
         self.changedActiongMsg.emit(f'{self.getTopic()}读取账户信息 {member_id}')
         Data = self._RetriveAccount(member_id)
         if not Data:
             return []
 
-        param = ''
-        if member_id != '':
-            param = f'&Member_Id={member_id}'
-
-        # 配置重试策略
-        retry_config = RetryConfig(
-            max_attempts=3,
-            base_delay=1.0,
-            backoff=BackoffStrategy.EXPONENTIAL,
-            max_delay=15.0,
-            retryable_exceptions=(requests.exceptions.RequestException, json.JSONDecodeError)
-        )
-
-        @retry(config=retry_config)
-        def _fetch_list():
-            url = f'{self.url}/{self.sessionId}/Account/GetAccountList?m=memberadmin{param}&_={Util.getTimeMs()}'
-            response = self.get(url, allow_redirects=False)
-            if response is None:
-                raise requests.exceptions.RequestException("请求失败")
-            data = response.json()
-            if data.get('Status') != 1:
-                raise RetryError(f"状态码错误: {data.get('Status')}")
-            return data['Data'].get('List', [])
-
+        param = f'&Member_Id={member_id}' if member_id else ''
+        url = f'{self.url}/{self.sessionId}/Account/GetAccountList?m=memberadmin{param}&_={Util.getTimeMs()}'
+        response = self.get(url, allow_redirects=False)
         try:
-            return _fetch_list()
-        except (RetryError, Exception) as e:
+            if response:
+                data = response.json()
+                if data.get('Status') == 1:
+                    return data['Data'].get('List', [])
+        except Exception as e:
             logger.error(f'[{self.getTopic()}] _GetAccountListSync 失败: {e}')
-            return []
+        return []
 
     def _RecursiveFetchAccounts(self):
         """
